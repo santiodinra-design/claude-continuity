@@ -15,11 +15,12 @@ PY = f'"{Path(sys.executable).as_posix()}" "{Path(__file__).resolve().as_posix()
 STALE_LAUNCH_SEC = 600
 MAX_HANDOFF_WORDS = 400
 SECTIONS = ["Changed files", "Next", "Links"]  # tiny pointer note; long text goes to `offload`
-RULES = ("[continuity] Token rules: find code with `sg -p` (ast-grep) or `rg -n` before reading, then read only needed lines. "
+RULES = (f"[continuity] Token rules: find code with `sg -p` (ast-grep) or `rg -n` before reading, then read only needed lines. "
          "Route noisy shell/build/test output through `rtk`. Put specs, architecture and decisions in Obsidian via "
-         "`continuity offload`, cite them as [[wikilinks]]. Voice: caveman for coding/edits/terminal; caveman lite "
+         f"`{PY} offload --title ... --text ...`, cite them as [[wikilinks]]. Voice: caveman for coding/edits/terminal; caveman lite "
          "(full sentences, no filler) for architecture planning or hard debugging.")
-LITE_RE = re.compile(r"\b(architect|architecture|design doc|system design|plan(?:ning)?|trade-?offs?|debug(?:ging)?|root cause|race condition|deadlock|why (?:does|is) .* (?:fail|break|crash))", re.I)
+LITE_RE = re.compile(r"\b(?:architect\w*|design doc|system design|plan(?:s|ned|ning)?|trade-?offs?|debug\w*|root cause|race condition|deadlock|why (?:does|is|did)\b.*\b(?:fail|break|crash)\w*)\b", re.I)
+COMMIT_RE = re.compile(r"(?:^|[;&|(]\s*|\bthen\s+|\bdo\s+)git(?:\s+-[Cc]\s+(?:'[^']*'|\"[^\"]*\"|\S+))*\s+commit(?![-\w])")
 
 SECRET_RES = [re.compile(p, re.S) for p in (
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----",
@@ -178,14 +179,16 @@ def cmd_tap(a):
     jsave(f, s)
 
 
-def checkpoint_text(s, b, reason=None):
+def checkpoint_text(s, b, reason=None, at_stop=False):
     title = session_title(s.get("tr") or "") or "<exact current session title>"
     if reason is None:
         reason = f"{int(s['tokens']):,} tokens" if s.get("tokens") else f"{int(round(s.get('pct') or 0))}%"
     return (f"[continuity] Context is at {reason}: automatic rollover to a new session (the user set this up). "
-            f"Do it now without asking. Finish the current safe unit of work (do not start new work). "
-            f"If only the final reply remains, finish here and write nothing. Otherwise: write a 150-300 word handoff "
-            f"(latest user request, decisive evidence, untested items, running operations by id, ONE next action) and run "
+            f"Do it now without asking. "
+            + ("Your reply for this prompt is done; do the rollover now, do not skip it. Write a 150-300 word handoff " if at_stop else
+               "Finish the current safe unit of work (do not start new work). "
+               "If only the final reply remains, finish here and write nothing. Otherwise: write a 150-300 word handoff ")
+            + f"(latest user request, decisive evidence, untested items, running operations by id, ONE next action) and run "
             f"`{PY} handoff --sid {s['sid']} --title \"{title}\"` with the text on stdin; then run "
             f"`{PY} launch --sid {s['sid']}`. Desktop app: call mcp__ccd_session__start_session with the `desktop_app` "
             f"fields it prints (initiation user_asked, context fresh) and tell the user the new session is open. "
@@ -214,7 +217,7 @@ def cmd_hook(a):
         f = sess_file(sid); s = jload(f, {}) or {}
         if s.get("state") == "deferred" and not p.get("stop_hook_active"):  # limit crossed mid-turn: roll over now the turn is done
             s["state"] = "requested"; s["events"] = 0; jsave(f, s)
-            print(json.dumps({"decision": "block", "reason": checkpoint_text(s, b)}))
+            print(json.dumps({"decision": "block", "reason": checkpoint_text(s, b, at_stop=True)}))
         return
     f = sess_file(sid); s = jload(f, {}) or {}
     s.setdefault("sid", sid); s.setdefault("state", "none"); s.setdefault("events", 0)
@@ -226,7 +229,7 @@ def cmd_hook(a):
     if lim > 0:  # absolute token trigger (default 250k), or a git commit past 80% of it
         if tok is None: jsave(f, s); return lite and out_ctx(ev, lite)
         cmd = ((p.get("tool_input") or {}).get("command") or "") if ev == "PostToolUse" and p.get("tool_name") == "Bash" else ""
-        committed = bool(re.search(r"\bgit\b[^|;&]*\bcommit\b", cmd)) and tok >= lim * COMMIT_RATIO
+        committed = bool(COMMIT_RE.search(cmd)) and tok >= lim * COMMIT_RATIO
         over, low = tok >= lim or committed, tok < lim * COMMIT_RATIO * 0.8
     else:        # percentage trigger (needs the status line or "window")
         if pct is None: jsave(f, s); return lite and out_ctx(ev, lite)
@@ -237,6 +240,8 @@ def cmd_hook(a):
     elif over and s["state"] in ("none", "deferred") and ev != "PostToolUse":
         s["state"] = "requested"; s["events"] = 0; jsave(f, s)
         return out_ctx(ev, lite + checkpoint_text(s, b))
+    elif s["state"] == "requested" and over and ev == "UserPromptSubmit":  # still not done: repeat on every new prompt
+        jsave(f, s); return out_ctx(ev, lite + "[continuity] Rollover still pending. " + checkpoint_text(s, b)[14:])
     elif s["state"] == "requested":
         s["events"] += 1
         if s["events"] % 15 == 0: jsave(f, s); return out_ctx(ev, lite + "[continuity] Rollover still pending. " + checkpoint_text(s, b)[14:])
@@ -245,9 +250,10 @@ def cmd_hook(a):
 
 
 def hook_start(p, sid, pid, b):
-    if p.get("source") in ("resume", "compact"): return
+    if p.get("source") == "resume": return  # the resumed transcript already holds the rules
     note = (pdir(b) / "current-state.md") if b else None
     state = note.read_text(encoding="utf-8")[:1500] if note and note.exists() else ""
+    if p.get("source") == "compact": return out_ctx("SessionStart", RULES + (f"\n\nState note {note}:\n{state}" if state else ""))
     tf = trans_file(pid)
     with lock(f"t-{pid}"):
         t = jload(tf)
@@ -488,7 +494,8 @@ def cmd_chain(a):
 def cmd_checkpoint(a):
     root = project_root(a.cwd); pid = pid_of(root); b = binding(pid)
     a.sid = resolve_sid(a)
-    f = sess_file(a.sid); s = jload(f, {}) or {"sid": a.sid}; s["state"] = "requested"
+    f = sess_file(a.sid); s = jload(f, {}) or {"sid": a.sid}; s["state"] = "requested"; s.setdefault("sid", a.sid)
+    if not s.get("tr"): s["tr"] = next((str(x) for x in (HOME / ".claude/projects").glob(f"*/{a.sid}.jsonl")), None)
     s["tokens"] = context_tokens(s.get("tr")); jsave(f, s)
     print(checkpoint_text(s, b, reason=f"{int(s['tokens'] or 0):,} tokens (manual checkpoint)"))
 
