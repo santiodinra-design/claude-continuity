@@ -119,6 +119,8 @@ t4, a4 = roll("S_L3", t3, "L4")
 ok([t1, t2, t3, t4] == ["Big Task (1)", "Big Task (2)", "Big Task (3)", "Big Task (4)"], "titles numbered 1-4", [t1, t2, t3, t4])
 ok(a1.startswith("ARCHIVE none") and a2.startswith("ARCHIVE none"), "root never archived", [a1, a2])
 ok(a3 == "ARCHIVE L1" and a4 == "ARCHIVE L2", "grandparent archived", [a3, a4])
+ns = [json.loads((T / "state/sessions" / f"S_L{i}.json").read_text()).get("n") for i in range(1, 5)]
+ok(ns == [1, 2, 3, 4], "session state holds rollover number n", ns)
 
 # ---------- idempotency
 out = run("handoff", "--sid", "S_L4", "--title", t4, stdin="word " * 160)[0]

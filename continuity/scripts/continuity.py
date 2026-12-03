@@ -262,6 +262,7 @@ def hook_start(p, sid, pid, b):
         text = re.sub(r"\A---.*?---\n", "", Path(t["handoff"]).read_text(encoding="utf-8"), count=1, flags=re.S)[:3500] if Path(t["handoff"]).exists() else ""
         if not text: return out_ctx("SessionStart", RULES)
         t.update(status="claimed", successor=sid, claimed=time.time()); t["chain"] = my_chain(t, sid); jsave(tf, t)
+    sf = sess_file(sid); ss = jload(sf, {}) or {}; ss.update(sid=sid, n=n_of(t["chain"], sid)); jsave(sf, ss)  # rollover count, read by the context meter
     out_ctx("SessionStart", RULES + f"\n\n[continuity] Continuing '{t.get('title')}'. Handoff {t['handoff']} (read, claimed). "
             f"State note: {note}. Do not re-launch anything listed as running; fetch more only if needed.\n\n{text}")
 
