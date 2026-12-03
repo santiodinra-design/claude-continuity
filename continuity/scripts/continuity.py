@@ -211,30 +211,37 @@ def cmd_hook(a):
         return hook_start(p, sid, pid, b)
     if ev == "Stop":
         if b: archive(sid, p.get("transcript_path"), b, pid)
+        f = sess_file(sid); s = jload(f, {}) or {}
+        if s.get("state") == "deferred" and not p.get("stop_hook_active"):  # limit crossed mid-turn: roll over now the turn is done
+            s["state"] = "requested"; s["events"] = 0; jsave(f, s)
+            print(json.dumps({"decision": "block", "reason": checkpoint_text(s, b)}))
         return
     f = sess_file(sid); s = jload(f, {}) or {}
     s.setdefault("sid", sid); s.setdefault("state", "none"); s.setdefault("events", 0)
     if p.get("transcript_path"): s["tr"] = p["transcript_path"]
     tok, pct = context_now(p, s); lim = token_limit(b); thr = threshold(b)
     s["tokens"] = tok
-    if ev == "UserPromptSubmit" and LITE_RE.search(p.get("prompt") or ""):
-        out_ctx(ev, "[continuity] lite: this turn is planning/debugging, answer in caveman lite (full sentences, no filler).")
+    lite = "[continuity] lite: this turn is planning/debugging, answer in caveman lite (full sentences, no filler).\n" \
+        if ev == "UserPromptSubmit" and LITE_RE.search(p.get("prompt") or "") else ""
     if lim > 0:  # absolute token trigger (default 250k), or a git commit past 80% of it
-        if tok is None: return jsave(f, s)
+        if tok is None: jsave(f, s); return lite and out_ctx(ev, lite)
         cmd = ((p.get("tool_input") or {}).get("command") or "") if ev == "PostToolUse" and p.get("tool_name") == "Bash" else ""
         committed = bool(re.search(r"\bgit\b[^|;&]*\bcommit\b", cmd)) and tok >= lim * COMMIT_RATIO
         over, low = tok >= lim or committed, tok < lim * COMMIT_RATIO * 0.8
     else:        # percentage trigger (needs the status line or "window")
-        if pct is None: return jsave(f, s)
+        if pct is None: jsave(f, s); return lite and out_ctx(ev, lite)
         over, low = pct >= thr, pct < thr - 15
-    if s["state"] in ("requested", "written") and low: s["state"] = "none"; s["events"] = 0  # context shrank (compact)
-    if over and s["state"] == "none":
+    if s["state"] in ("requested", "written", "deferred") and low: s["state"] = "none"; s["events"] = 0  # context shrank (compact)
+    if over and s["state"] == "none" and ev == "PostToolUse":  # mid-turn: let the current prompt finish; the Stop hook rolls over
+        s["state"] = "deferred"
+    elif over and s["state"] in ("none", "deferred") and ev != "PostToolUse":
         s["state"] = "requested"; s["events"] = 0; jsave(f, s)
-        return out_ctx(ev, checkpoint_text(s, b))
-    if s["state"] == "requested":
+        return out_ctx(ev, lite + checkpoint_text(s, b))
+    elif s["state"] == "requested":
         s["events"] += 1
-        if s["events"] % 15 == 0: jsave(f, s); return out_ctx(ev, "[continuity] Rollover still pending. " + checkpoint_text(s, b)[14:])
+        if s["events"] % 15 == 0: jsave(f, s); return out_ctx(ev, lite + "[continuity] Rollover still pending. " + checkpoint_text(s, b)[14:])
     jsave(f, s)
+    if lite: out_ctx(ev, lite)
 
 
 def hook_start(p, sid, pid, b):

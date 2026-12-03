@@ -27,6 +27,7 @@ Update with `C note set --section <Changed files|Next|Links> [--append] --text "
 
 ## Rollover (the hook injects `[continuity] ...`)
 Triggers: context ≥ 250k tokens, or a `git commit` succeeds while context ≥ 200k (80%). The user set this up: do it without asking.
+If the limit is crossed in the middle of a prompt, nothing interrupts: the current prompt runs to the end, then the Stop hook asks for the rollover. A limit already crossed when a new prompt arrives triggers the rollover at once.
 1. Finish the current safe unit of work.
 2. Only the final reply left: finish here, write nothing.
 3. Otherwise update `current-state.md` (three sections), pipe a short handoff to `C handoff --title "<exact session title>"`, then `C launch`.
