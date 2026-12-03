@@ -1,23 +1,35 @@
 ---
 name: continuity
-description: Project memory and session handoff. Use when starting work in a project, after meaningful changes (update the Obsidian state note), when asked about an older decision, when a [continuity] checkpoint message appears, or when the user says "checkpoint".
+description: Project memory, session handoff and token-saving workflow. Rollover at 100k tokens (or at a git commit after 80k) is automatic; hooks inject the tool rules every session. Load this to bind an Obsidian folder, update the state note, offload a decision, search old decisions, or when the user says "checkpoint".
 ---
 
 Script: `python3 ~/.claude/skills/continuity/scripts/continuity.py` (call it `C` below). Local only. No model calls.
-Companion skills (already installed, do not restate them): `caveman` standard mode for chat, `ponytail` Lite for code.
+Companion plugins (already active every session through their own hooks, do not restate them): `caveman` for chat, `ponytail` Lite for code.
+
+## Token rules (always on; the SessionStart hook injects them)
+1. Find before you read. Use `sg -p '<pattern>' -l` (ast-grep) for code structure and `rg -n '<name>'` (ripgrep) for text. Then read only the lines you need (`Read` with offset/limit, or `sed -n a,bp`).
+2. Route noisy shell, build and test output through `rtk` (for example `rtk npm test`). Use `rtk bypass <cmd>` only when the condensed output is unusable.
+3. Keep specs, architecture notes and decisions in the Obsidian vault, not in chat: `C offload --title "<topic>" --text "..."` writes `decisions/<topic>.md` and links it from the state note. Cite it with `[[wikilink]]` afterwards instead of repeating it.
+4. Voice: caveman (plugin default) for coding, edits and terminal work. When the turn is architecture planning or hard debugging (the hook says `[continuity] lite`), write in caveman lite: full sentences, no filler, articles kept.
 
 ## First use in a project
-`C status`. If `bound` is false: run `C suggest`, propose the best-matching vault and a folder name, ask the user ONCE, then `C bind --vault <path> --folder <name>` and `C note set --section Objective --text "..."`. Never write notes before binding. Each project's notes, transcripts, handoffs and searches stay inside its own folder.
+`C status`. If `bound` is false: run `C suggest`, propose the best-matching vault and a folder name, ask the user ONCE, then `C bind --vault <path> --folder <name>`. Never write notes before binding.
 
-## Keep the state note current
-After a meaningful change: `C note set --section <Section> [--append] --text "..."`. Sections: Objective, Latest user request, Decisions (add the reason), Changed files, Verified, Blockers, Next action, Running operations. Keep it short. Write in plain language, not caveman.
+## current-state.md (tiny pointer, caveman-compressed)
+Only three sections, a few lines each:
+- `Changed files`: paths only.
+- `Next`: the one immediate next step.
+- `Links`: Obsidian wikilinks to decision/spec notes.
+Update with `C note set --section <Changed files|Next|Links> [--append] --text "..."`. Anything longer goes to `C offload`.
 
 ## Older decisions
-`C find "terms"` searches this project's folder only (add `--transcripts` for exact wording). Open the source note, check the code or file it names, then answer. Prefer a direct read for a known file. Graphify is not used: its note indexing needs a model call, so local search is the substitute.
+`C find "terms"` searches this project's folder only (add `--transcripts` for exact wording). Open the source note, check the code or file it names, then answer.
 
-## Checkpoint (the hook injects `[continuity] ...` at the threshold)
+## Rollover (the hook injects `[continuity] ...`)
+Triggers: context ≥ 100k tokens, or a `git commit` succeeds while context ≥ 80k. The user set this up: do it without asking.
 1. Finish the current safe unit of work.
 2. Only the final reply left: finish here, write nothing.
-3. Otherwise write the handoff and pipe it to `C handoff --sid <SID> --title "<exact session title>"`, then `C launch --sid <SID>`.
-4. Desktop app: call `mcp__ccd_session__start_session` with the `desktop_app` fields printed by `launch`. Terminal: give the user the `cli_fallback` line. Repeat calls print ALREADY_LAUNCHED / ALREADY_CLAIMED: then do nothing.
-Manual trigger (Desktop has no automatic signal): the user types `checkpoint` or `/continuity checkpoint`; run `C checkpoint` (session id and title are auto-detected; `--sid` is optional everywhere) and follow its text. Settings: `C threshold 70 [--scope global]`, `C disable|enable [--scope global]`.
+3. Otherwise update `current-state.md` (three sections), pipe a short handoff to `C handoff --title "<exact session title>"`, then `C launch`.
+4. Desktop app: call `mcp__ccd_session__start_session` with the `desktop_app` fields printed by `launch`. Terminal: give the user the `cli_fallback` line. ALREADY_LAUNCHED / ALREADY_CLAIMED: do nothing.
+New session: the SessionStart hook injects `current-state.md` and the handoff; caveman and ponytail are already active from their plugins.
+Manual trigger: `checkpoint` or `/continuity checkpoint`; run `C checkpoint`. Settings: `C tokens 100000 [--scope global]`, `C disable|enable [--scope global]`.
