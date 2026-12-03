@@ -31,5 +31,7 @@ Triggers: context ≥ 100k tokens, or a `git commit` succeeds while context ≥ 
 2. Only the final reply left: finish here, write nothing.
 3. Otherwise update `current-state.md` (three sections), pipe a short handoff to `C handoff --title "<exact session title>"`, then `C launch`.
 4. Desktop app: call `mcp__ccd_session__start_session` with the `desktop_app` fields printed by `launch`. Terminal: give the user the `cli_fallback` line. ALREADY_LAUNCHED / ALREADY_CLAIMED: do nothing.
+5. Desktop app only, right after `start_session` succeeds: run `C chain --child <local_id from its result> [--parent <local_id of the session that started this one, from your system prompt>]`. If it prints `ARCHIVE <id>`, call `mcp__ccd_session_mgmt__archive_session` on that id (the grandparent). Never archive the root session and never delete. `ARCHIVE none`: do nothing. `ARCHIVE unknown`: rerun with `--parent`. If the app skips it (pinned, on screen, working), leave it.
+Titles: `launch` names the successor `<base title> (N)`, N = rollover count; an old ` (k)` suffix is replaced. The root has no number.
 New session: the SessionStart hook injects `current-state.md` and the handoff; caveman and ponytail are already active from their plugins.
 Manual trigger: `checkpoint` or `/continuity checkpoint`; run `C checkpoint`. Settings: `C tokens 100000 [--scope global]`, `C disable|enable [--scope global]`.

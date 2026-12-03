@@ -121,6 +121,24 @@ def sess_file(sid): return STATE / "sessions" / f"{re.sub(r'[^A-Za-z0-9_-]', '',
 def trans_file(pid): return STATE / "projects" / pid / "transition.json"
 
 
+# rollover chain: [{"n": 0, "sid": root}, {"n": 1, "sid": .., "ccd": "local_.."}, ...]; n 0 is the root session
+def upsert(ch, n, **kv):
+    e = next((e for e in ch if e["n"] == n), None)
+    if e is None: e = {"n": n}; ch.append(e)
+    e.update({k: v for k, v in kv.items() if v}); return ch
+
+
+def n_of(ch, sid): return next((e["n"] for e in ch if e.get("sid") == sid), 0)
+
+
+def my_chain(t, sid):
+    if not t: return [{"n": 0, "sid": sid}]
+    ch = t.get("chain") or [{"n": 0, "sid": t["sid"]}]
+    if t.get("sid") == sid: return ch
+    if t.get("successor") == sid: return upsert(ch, n_of(ch, t["sid"]) + 1, sid=sid)
+    return [{"n": 0, "sid": sid}]
+
+
 def stdin_text():
     return sys.stdin.buffer.read().decode("utf-8", "replace")  # Windows console default is cp1252
 
@@ -230,7 +248,7 @@ def hook_start(p, sid, pid, b):
             return out_ctx("SessionStart", RULES + (f"\n\nState note {note}:\n{state}" if state else ""))
         text = re.sub(r"\A---.*?---\n", "", Path(t["handoff"]).read_text(encoding="utf-8"), count=1, flags=re.S)[:3500] if Path(t["handoff"]).exists() else ""
         if not text: return out_ctx("SessionStart", RULES)
-        t.update(status="claimed", successor=sid, claimed=time.time()); jsave(tf, t)
+        t.update(status="claimed", successor=sid, claimed=time.time()); t["chain"] = my_chain(t, sid); jsave(tf, t)
     out_ctx("SessionStart", RULES + f"\n\n[continuity] Continuing '{t.get('title')}'. Handoff {t['handoff']} (read, claimed). "
             f"State note: {note}. Do not re-launch anything listed as running; fetch more only if needed.\n\n{text}")
 
@@ -411,11 +429,13 @@ def cmd_handoff(a):
             print("EXISTS", t["handoff"]); return
         body = redact(stdin_text().strip()); n = len(body.split())
         if n < 20 or n > MAX_HANDOFF_WORDS: sys.exit(f"handoff is {n} words; aim 150-300 (limits 20-{MAX_HANDOFF_WORDS})")
+        ch = my_chain(t, a.sid); nxt = "%s (%d)" % (re.sub(r" \(\d+\)$", "", a.title), n_of(ch, a.sid) + 1)
         title = a.title; arch = pdir(b) / "transcripts" / f"{slug(session_title(s.get('tr') or '') or title)}--{a.sid[:8]}.md"
         dest = pdir(b) / "handoffs" / f"{slug(title)}--{a.sid[:8]}.md"; dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(f"---\nproject_id: {pid}\nsession_id: {a.sid}\ntitle: {title}\ncreated: {time.strftime('%Y-%m-%d %H:%M')}\n---\n"
                         f"# Handoff: {title}\n\n{body}\n\nState note: [[{b['folder']}/current-state]]\nExact wording archive: [[{b['folder']}/transcripts/{arch.stem}]]\n", encoding="utf-8")
-        jsave(tf, {"status": "ready", "sid": a.sid, "title": title, "handoff": str(dest), "cwd": root, "created": time.time()})
+        jsave(tf, {"status": "ready", "sid": a.sid, "title": title, "handoff": str(dest), "cwd": root, "created": time.time(),
+                  "next_title": nxt, "chain": ch})
         s["state"] = "written"; jsave(sf, s)
     print("WROTE", dest)
 
@@ -431,6 +451,7 @@ def cmd_launch(a):
         if st == "launched" and time.time() - t.get("launched", 0) < STALE_LAUNCH_SEC and not a.force:
             print("ALREADY_LAUNCHED: do nothing (use --force only if the user says the successor never started)"); return
         t.update(status="launched", launched=time.time()); jsave(tf, t)
+    t["title"] = t.get("next_title") or t["title"]
     prompt = f"Continue this project from the handoff at {t['handoff']}. It is also loaded at session start."
     q = lambda x: "'" + x.replace("'", "'\\''") + "'"
     print(json.dumps({
@@ -438,7 +459,23 @@ def cmd_launch(a):
                         "title": t["title"], "cwd": t["cwd"], "prompt": prompt,
                         "background": f"Continuation of '{t['title']}'. Project {pid}. Handoff file {t['handoff']} holds the latest request, evidence and next action."},
         "cli_fallback": f"cd {q(t['cwd'])} && claude -n {q(t['title'])} {q(prompt)}",
-        "note": "Original session is untouched. The successor's SessionStart hook marks the handoff claimed."}, indent=1))
+        "note": "Original session is untouched. The successor's SessionStart hook marks the handoff claimed. "
+                "After start_session, run `chain --child <local_id from its result>`."}, indent=1))
+
+
+def cmd_chain(a):
+    a.sid = resolve_sid(a)
+    root, pid, b = need_bound(a, fallback=True); tf = trans_file(pid)
+    with lock(f"t-{pid}"):
+        t = jload(tf)
+        if not t or t.get("sid") != a.sid: sys.exit("no handoff for this session: run `handoff` first")
+        ch = t["chain"] = my_chain(t, a.sid); n = n_of(ch, a.sid)
+        upsert(ch, n + 1, ccd=a.child)
+        if n >= 1 and a.parent: upsert(ch, n - 1, ccd=a.parent)
+        jsave(tf, t)
+    if n - 1 < 1: print("ARCHIVE none: grandparent is the root session or there is none; never archive the root"); return
+    gp = next((e.get("ccd") for e in ch if e["n"] == n - 1), None)
+    print(f"ARCHIVE {gp}" if gp else "ARCHIVE unknown: rerun with --parent <local_id of the session that started this one>")
 
 
 def cmd_checkpoint(a):
@@ -504,6 +541,7 @@ def main():
     p = add("offload", cmd_offload); p.add_argument("--title", required=True); p.add_argument("--text")
     p = add("handoff", cmd_handoff); p.add_argument("--sid"); p.add_argument("--title")
     p = add("launch", cmd_launch); p.add_argument("--sid"); p.add_argument("--force", action="store_true")
+    p = add("chain", cmd_chain); p.add_argument("--sid"); p.add_argument("--child", required=True); p.add_argument("--parent")
     add("checkpoint", cmd_checkpoint).add_argument("--sid")
     p = add("find", cmd_find); p.add_argument("query"); p.add_argument("-n", type=int, default=6); p.add_argument("--transcripts", action="store_true")
     a = ap.parse_args()
