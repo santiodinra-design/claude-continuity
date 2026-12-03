@@ -19,7 +19,7 @@ Settings and bindings: `~/.config/continuity/`. Runtime state: `~/.local/state/c
 | Do | Command |
 |---|---|
 | Change token limit, this project | `C tokens 300000` |
-| Change token limit, everywhere | `C tokens 100000 --scope global` |
+| Change token limit, everywhere | `C tokens 250000 --scope global` |
 | One-off override | `CONTINUITY_TOKENS=250000 claude` |
 | Use the old percent trigger | `C tokens 0`, then `C threshold 70` |
 | Save a checkpoint now | type `checkpoint` in the chat (no session id needed) |
@@ -35,7 +35,7 @@ Backup of the settings before install: `~/.claude/settings.json.continuity.bak`.
 - Desktop app: Claude starts the session itself (`start_session`). You open it from the sidebar.
 
 ## Desktop app
-The token count comes from the transcript's `usage` fields, so the 100k rollover (or a git commit after 80k) fires in the Desktop app as well; no status line is needed. Claude writes the handoff and calls `start_session` itself. If the project has no Obsidian folder yet, the handoff goes to `~/.local/state/continuity/projects/<id>/notes/` so the rollover never waits on a question.
+The token count comes from the transcript's `usage` fields, so the 250k rollover (or a git commit after 200k) fires in the Desktop app as well; no status line is needed. Claude writes the handoff and calls `start_session` itself. If the project has no Obsidian folder yet, the handoff goes to `~/.local/state/continuity/projects/<id>/notes/` so the rollover never waits on a question.
 
 ## Windows
 `python3` is often only the Microsoft Store stub. The installer writes the absolute path of the Python that ran it into the hooks, and all files are read and written as UTF-8.
@@ -46,5 +46,5 @@ The Desktop app only lets Claude start a session directly when the user asked fo
 ```markdown
 # Session rollover (continuity)
 
-I set up automatic session rollover at 100k context tokens (or at a git commit after 80k). When a `[continuity]` rollover message appears, follow it right away without asking me: finish the current step, write the handoff, run `launch`, then start the new session with `mcp__ccd_session__start_session` (initiation `user_asked`, context `fresh`, using the fields `launch` prints) instead of showing a New session card. Then tell me in one line that the new session is open.
+I set up automatic session rollover at 250k context tokens (or at a git commit after 200k). When a `[continuity]` rollover message appears, follow it right away without asking me: finish the current step, write the handoff, run `launch`, then start the new session with `mcp__ccd_session__start_session` (initiation `user_asked`, context `fresh`, using the fields `launch` prints) instead of showing a New session card. Then tell me in one line that the new session is open.
 ```

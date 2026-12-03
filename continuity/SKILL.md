@@ -1,6 +1,6 @@
 ---
 name: continuity
-description: Project memory, session handoff and token-saving workflow. Rollover at 100k tokens (or at a git commit after 80k) is automatic; hooks inject the tool rules every session. Load this to bind an Obsidian folder, update the state note, offload a decision, search old decisions, or when the user says "checkpoint".
+description: Project memory, session handoff and token-saving workflow. Rollover at 250k tokens (or at a git commit after 200k) is automatic; hooks inject the tool rules every session. Load this to bind an Obsidian folder, update the state note, offload a decision, search old decisions, or when the user says "checkpoint".
 ---
 
 Script: `python3 ~/.claude/skills/continuity/scripts/continuity.py` (call it `C` below). Local only. No model calls.
@@ -26,7 +26,7 @@ Update with `C note set --section <Changed files|Next|Links> [--append] --text "
 `C find "terms"` searches this project's folder only (add `--transcripts` for exact wording). Open the source note, check the code or file it names, then answer.
 
 ## Rollover (the hook injects `[continuity] ...`)
-Triggers: context ≥ 100k tokens, or a `git commit` succeeds while context ≥ 80k. The user set this up: do it without asking.
+Triggers: context ≥ 250k tokens, or a `git commit` succeeds while context ≥ 200k (80%). The user set this up: do it without asking.
 1. Finish the current safe unit of work.
 2. Only the final reply left: finish here, write nothing.
 3. Otherwise update `current-state.md` (three sections), pipe a short handoff to `C handoff --title "<exact session title>"`, then `C launch`.
@@ -34,4 +34,4 @@ Triggers: context ≥ 100k tokens, or a `git commit` succeeds while context ≥ 
 5. Desktop app only, right after `start_session` succeeds: run `C chain --child <local_id from its result> [--parent <local_id of the session that started this one, from your system prompt>]`. If it prints `ARCHIVE <id>`, call `mcp__ccd_session_mgmt__archive_session` on that id (the grandparent). Never archive the root session and never delete. `ARCHIVE none`: do nothing. `ARCHIVE unknown`: rerun with `--parent`. If the app skips it (pinned, on screen, working), leave it.
 Titles: `launch` names the successor `<base title> (N)`, N = rollover count; an old ` (k)` suffix is replaced. The root has no number.
 New session: the SessionStart hook injects `current-state.md` and the handoff; caveman and ponytail are already active from their plugins.
-Manual trigger: `checkpoint` or `/continuity checkpoint`; run `C checkpoint`. Settings: `C tokens 100000 [--scope global]`, `C disable|enable [--scope global]`.
+Manual trigger: `checkpoint` or `/continuity checkpoint`; run `C checkpoint`. Settings: `C tokens 250000 [--scope global]`, `C disable|enable [--scope global]`.

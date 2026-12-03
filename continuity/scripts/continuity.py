@@ -9,8 +9,8 @@ CONF = Path(os.environ.get("CONTINUITY_CONF", HOME / ".config/continuity"))
 STATE = Path(os.environ.get("CONTINUITY_STATE", HOME / ".local/state/continuity"))
 SELF = Path(__file__).resolve()
 DEFAULT_THRESHOLD = 70          # percent, used only when the token threshold is off (0)
-DEFAULT_TOKENS = 100_000        # roll over to a new session once the context holds this many tokens
-COMMIT_TOKENS = 80_000          # after this, a successful `git commit` is also a rollover point
+DEFAULT_TOKENS = 250_000        # roll over to a new session once the context holds this many tokens
+COMMIT_RATIO = 0.8             # past this share of the limit, a successful `git commit` is also a rollover point
 PY = f'"{Path(sys.executable).as_posix()}" "{Path(__file__).resolve().as_posix()}"'  # real interpreter; `python3` is a Store stub on Windows
 STALE_LAUNCH_SEC = 600
 MAX_HANDOFF_WORDS = 400
@@ -219,11 +219,11 @@ def cmd_hook(a):
     s["tokens"] = tok
     if ev == "UserPromptSubmit" and LITE_RE.search(p.get("prompt") or ""):
         out_ctx(ev, "[continuity] lite: this turn is planning/debugging, answer in caveman lite (full sentences, no filler).")
-    if lim > 0:  # absolute token trigger (default 100k), or a git commit after 80k
+    if lim > 0:  # absolute token trigger (default 250k), or a git commit past 80% of it
         if tok is None: return jsave(f, s)
         cmd = ((p.get("tool_input") or {}).get("command") or "") if ev == "PostToolUse" and p.get("tool_name") == "Bash" else ""
-        committed = bool(re.search(r"\bgit\b[^|;&]*\bcommit\b", cmd)) and tok >= min(COMMIT_TOKENS, lim)
-        over, low = tok >= lim or committed, tok < min(COMMIT_TOKENS, lim) * 0.8
+        committed = bool(re.search(r"\bgit\b[^|;&]*\bcommit\b", cmd)) and tok >= lim * COMMIT_RATIO
+        over, low = tok >= lim or committed, tok < lim * COMMIT_RATIO * 0.8
     else:        # percentage trigger (needs the status line or "window")
         if pct is None: return jsave(f, s)
         over, low = pct >= thr, pct < thr - 15
