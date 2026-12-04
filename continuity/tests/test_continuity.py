@@ -107,6 +107,7 @@ run("disable"); o = hook("UserPromptSubmit", "d", 300_000); ok(o is None, "disab
 def roll(sid, title, child):
     run("handoff", "--sid", sid, "--title", title, stdin="word " * 160)
     j = json.loads(run("launch", "--sid", sid)[0]); nt = j["desktop_app"]["title"]
+    ok(j["rename_self"] == title.replace("\u2721 ", ""), "rename_self = previous title unstarred", (j["rename_self"], title))
     out = run("chain", "--sid", sid, "--child", child)[0]
     hook("SessionStart", "S_" + child, source="startup")  # successor starts and claims
     return nt, out
@@ -116,7 +117,7 @@ t1, a1 = roll("S_root", "Big Task", "L1")
 t2, a2 = roll("S_L1", t1, "L2")
 t3, a3 = roll("S_L2", t2, "L3")
 t4, a4 = roll("S_L3", t3, "L4")
-ok([t1, t2, t3, t4] == ["Big Task (1)", "Big Task (2)", "Big Task (3)", "Big Task (4)"], "titles numbered 1-4", [t1, t2, t3, t4])
+ok([t1, t2, t3, t4] == ["\u2721 Big Task (1)", "\u2721 Big Task (2)", "\u2721 Big Task (3)", "\u2721 Big Task (4)"], "titles numbered 1-4 with star", [t1, t2, t3, t4])
 ok(a1.startswith("ARCHIVE none") and a2.startswith("ARCHIVE none"), "root never archived", [a1, a2])
 ok(a3 == "ARCHIVE L1" and a4 == "ARCHIVE L2", "grandparent archived", [a3, a4])
 ns = [json.loads((T / "state/sessions" / f"S_L{i}.json").read_text()).get("n") for i in range(1, 5)]
@@ -129,6 +130,14 @@ run("launch", "--sid", "S_L4"); ok("ALREADY_LAUNCHED" in run("launch", "--sid", 
 hook("SessionStart", "S_L5", source="startup"); ok("ALREADY_CLAIMED" in run("launch", "--sid", "S_L4")[0], "launch after claim: ALREADY_CLAIMED")
 out, err, rc = run("handoff", "--sid", "S_x", "--title", "t", stdin="too short"); ok(rc != 0, "short handoff rejected")
 ok(run("launch", "--sid", "S_nobody")[2] != 0, "launch without handoff refused")
+
+# ---------- denied start_session: typed checkpoint clears stale launch
+transcript("S_den", 1000, "Denied")
+run("handoff", "--sid", "S_den", "--title", "Denied", stdin="word " * 160); run("launch", "--sid", "S_den")
+ok("ALREADY_LAUNCHED" in run("launch", "--sid", "S_den")[0], "launch marked before denial")
+run("checkpoint", "--sid", "S_den"); ok('"desktop_app"' in run("launch", "--sid", "S_den")[0], "checkpoint resets launched -> relaunch works")
+hook("SessionStart", "S_den2", source="startup"); run("checkpoint", "--sid", "S_den")
+ok("ALREADY_CLAIMED" in run("launch", "--sid", "S_den")[0], "checkpoint keeps claimed")
 
 # ---------- transcript archive + checkpoint
 transcript("arch", 5000, "Arch Test", [("user", "hello there"), ("assistant", "token=supersecret999 done")])

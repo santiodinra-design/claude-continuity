@@ -13,6 +13,8 @@ DEFAULT_TOKENS = 250_000        # roll over to a new session once the context ho
 COMMIT_RATIO = 0.8             # past this share of the limit, a successful `git commit` is also a rollover point
 PY = f'"{Path(sys.executable).as_posix()}" "{Path(__file__).resolve().as_posix()}"'  # real interpreter; `python3` is a Store stub on Windows
 STALE_LAUNCH_SEC = 600
+STAR = "\u2721"  # marks the latest session in a rollover chain
+unstar = lambda x: re.sub(r"^\s*\u2721\s*", "", x or "")
 MAX_HANDOFF_WORDS = 400
 SECTIONS = ["Changed files", "Next", "Links"]  # tiny pointer note; long text goes to `offload`
 RULES = (f"[continuity] Token rules: find code with `sg -p` (ast-grep) or `rg -n` before reading, then read only needed lines. "
@@ -186,8 +188,9 @@ def checkpoint_text(s, b, reason=None, at_stop=False):
     return (f"[continuity] Context is at {reason}: automatic rollover to a new session (the user set this up). "
             f"Do it now without asking. "
             + ("Your reply for this prompt is done; do the rollover now, do not skip it. Write a 150-300 word handoff " if at_stop else
-               "Finish the current safe unit of work (do not start new work). "
-               "If only the final reply remains, finish here and write nothing. Otherwise: write a 150-300 word handoff ")
+               # User rule (2026-12-04): a request given before the context filled up is finished first, not handed off.
+               "First keep working until the user's current request is fully done, including its tests and checks; "
+               "do not stop it part way and do not start unrequested work. Then write a 150-300 word handoff ")
             + f"(latest user request, decisive evidence, untested items, running operations by id, ONE next action) and run "
             f"`{PY} handoff --sid {s['sid']} --title \"{title}\"` with the text on stdin; then run "
             f"`{PY} launch --sid {s['sid']}`. Desktop app: call mcp__ccd_session__start_session with the `desktop_app` "
@@ -443,7 +446,7 @@ def cmd_handoff(a):
             print("EXISTS", t["handoff"]); return
         body = redact(stdin_text().strip()); n = len(body.split())
         if n < 20 or n > MAX_HANDOFF_WORDS: sys.exit(f"handoff is {n} words; aim 150-300 (limits 20-{MAX_HANDOFF_WORDS})")
-        ch = my_chain(t, a.sid); nxt = "%s (%d)" % (re.sub(r" \(\d+\)$", "", a.title), n_of(ch, a.sid) + 1)
+        ch = my_chain(t, a.sid); nxt = "%s %s (%d)" % (STAR, re.sub(r" \(\d+\)$", "", unstar(a.title)), n_of(ch, a.sid) + 1)
         title = a.title; arch = pdir(b) / "transcripts" / f"{slug(session_title(s.get('tr') or '') or title)}--{a.sid[:8]}.md"
         dest = pdir(b) / "handoffs" / f"{slug(title)}--{a.sid[:8]}.md"; dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(f"---\nproject_id: {pid}\nsession_id: {a.sid}\ntitle: {title}\ncreated: {time.strftime('%Y-%m-%d %H:%M')}\n---\n"
@@ -465,13 +468,14 @@ def cmd_launch(a):
         if st == "launched" and time.time() - t.get("launched", 0) < STALE_LAUNCH_SEC and not a.force:
             print("ALREADY_LAUNCHED: do nothing (use --force only if the user says the successor never started)"); return
         t.update(status="launched", launched=time.time()); jsave(tf, t)
-    t["title"] = t.get("next_title") or t["title"]
+    t["prev_title"] = t["title"]; t["title"] = t.get("next_title") or t["title"]
     prompt = f"Continue this project from the handoff at {t['handoff']}. It is also loaded at session start."
     q = lambda x: "'" + x.replace("'", "'\\''") + "'"
     print(json.dumps({
         "desktop_app": {"tool": "mcp__ccd_session__start_session", "initiation": "user_asked", "context": "fresh",
                         "title": t["title"], "cwd": t["cwd"], "prompt": prompt,
                         "background": f"Continuation of '{t['title']}'. Project {pid}. Handoff file {t['handoff']} holds the latest request, evidence and next action."},
+        "rename_self": unstar(t.get("prev_title") or ""),
         "cli_fallback": f"cd {q(t['cwd'])} && claude -n {q(t['title'])} {q(prompt)}",
         "note": "Original session is untouched. The successor's SessionStart hook marks the handoff claimed. "
                 "After start_session, run `chain --child <local_id from its result>`."}, indent=1))
@@ -498,6 +502,9 @@ def cmd_checkpoint(a):
     f = sess_file(a.sid); s = jload(f, {}) or {"sid": a.sid}; s["state"] = "requested"; s.setdefault("sid", a.sid)
     if not s.get("tr"): s["tr"] = next((str(x) for x in (HOME / ".claude/projects").glob(f"*/{a.sid}.jsonl")), None)
     s["tokens"] = context_tokens(s.get("tr")); jsave(f, s)
+    with lock(f"t-{pid}"):  # a typed checkpoint means an earlier launch never opened (a claimed one stays claimed)
+        t = jload(trans_file(pid))
+        if t and t.get("sid") == a.sid and t.get("status") == "launched": t["status"] = "ready"; jsave(trans_file(pid), t)
     print(checkpoint_text(s, b, reason=f"{int(s['tokens'] or 0):,} tokens (manual checkpoint)"))
 
 
