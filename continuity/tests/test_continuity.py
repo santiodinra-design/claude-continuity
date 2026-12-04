@@ -109,7 +109,8 @@ def roll(sid, title, child):
     j = json.loads(run("launch", "--sid", sid)[0]); nt = j["desktop_app"]["title"]
     ok(j["rename_self"] == title.replace("\u2721 ", ""), "rename_self = previous title unstarred", (j["rename_self"], title))
     out = run("chain", "--sid", sid, "--child", child)[0]
-    hook("SessionStart", "S_" + child, source="startup")  # successor starts and claims
+    o = hook("SessionStart", "S_" + child, source="startup")  # successor starts and claims
+    ok(("still wears" in ctx(o)) == ("\u2721" in title), "successor told to unstar previous only when it has a star", ctx(o)[:300])
     return nt, out
 
 transcript("S_root", 1000, "Big Task")

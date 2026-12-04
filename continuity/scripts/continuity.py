@@ -267,7 +267,10 @@ def hook_start(p, sid, pid, b):
         t.update(status="claimed", successor=sid, claimed=time.time()); t["chain"] = my_chain(t, sid); jsave(tf, t)
     sf = sess_file(sid); ss = jload(sf, {}) or {}; ss.update(sid=sid, n=n_of(t["chain"], sid)); jsave(sf, ss)  # rollover count, read by the context meter
     out_ctx("SessionStart", RULES + f"\n\n[continuity] Continuing '{t.get('title')}'. Handoff {t['handoff']} (read, claimed). "
-            f"State note: {note}. Do not re-launch anything listed as running; fetch more only if needed.\n\n{text}")
+            f"State note: {note}. Do not re-launch anything listed as running; fetch more only if needed."
+            + (f" Previous session '{t['title']}' still wears {STAR}: find it with `mcp__ccd_session_mgmt__list_sessions` and rename it to "
+               f"'{unstar(t['title'])}' with `mcp__ccd_session_mgmt__set_session_title` (desktop app only; skip if already renamed)."
+               if STAR in (t.get("title") or "") else "") + f"\n\n{text}")
 
 
 def context_tokens(tr):
